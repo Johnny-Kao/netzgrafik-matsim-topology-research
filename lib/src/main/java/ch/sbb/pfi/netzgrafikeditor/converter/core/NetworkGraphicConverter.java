@@ -6,6 +6,7 @@ import ch.sbb.pfi.netzgrafikeditor.converter.core.model.Label;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.model.NetworkGraphic;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.model.Node;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.model.Port;
+import ch.sbb.pfi.netzgrafikeditor.converter.core.model.Time;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.model.Trainrun;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.model.TrainrunCategory;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.model.TrainrunCategoryHaltezeit;
@@ -25,15 +26,18 @@ import lombok.extern.slf4j.Slf4j;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @RequiredArgsConstructor
 @Slf4j
@@ -109,6 +113,7 @@ public class NetworkGraphicConverter<T> {
         handleLinesWithoutDepot();
         handleMissingDwellTimes();
         handleConnectionIssues();
+        handleTimeWarnings();
 
         sink.save(builder.build());
     }
@@ -632,17 +637,57 @@ public class NetworkGraphicConverter<T> {
         }
     }
 
+    /**
+     * Preserve the NGE's timing diagnostics without changing the drawn travel times or calculated timetable.
+     * Report each section once even when several of its time fields carry a warning.
+     */
+    private void handleTimeWarnings() {
+        List<String> issues = new ArrayList<>();
+        for (TrainrunSection section : lookup.sections.values().stream()
+                .sorted(Comparator.comparingInt(TrainrunSection::getId)).toList()) {
+            List<String> warnings = Stream.of(section.getSourceArrival(), section.getTravelTime(),
+                            section.getBackwardTravelTime(), section.getSourceDeparture(), section.getTargetArrival(),
+                            section.getTargetDeparture())
+                    .filter(Objects::nonNull)
+                    .map(Time::getWarning)
+                    .filter(Objects::nonNull)
+                    .map(warning -> String.format("%s: %s", warning.getTitle(), warning.getDescription()))
+                    .distinct().toList();
+            if (!warnings.isEmpty()) {
+                issues.add(String.format("trainrun=%s, section=%d, from=%s, to=%s, %s",
+                        describe(lookup.trains.get(section.getTrainrunId())), section.getId(),
+                        lookup.nodes.get(section.getSourceNodeId()).getBetriebspunktName(),
+                        lookup.nodes.get(section.getTargetNodeId()).getBetriebspunktName(),
+                        String.join("; ", warnings)));
+            }
+        }
+
+        if (issues.isEmpty()) {
+            return;
+        }
+
+        switch (config.getValidationStrategy()) {
+            case SKIP_VALIDATION -> issues.forEach(issue -> log.debug("NGE time warning: {}", issue));
+            case FAIL_ON_ISSUES -> {
+                issues.forEach(issue -> log.warn("NGE time warning: {}", issue));
+                throw new IllegalStateException(String.format(
+                        "Found %d sections with NGE time warnings: %s", issues.size(), String.join("; ", issues)));
+            }
+            default -> issues.forEach(issue -> log.warn("NGE time warning: {}", issue));
+        }
+    }
+
     private String describe(Trainrun train) {
         String category = lookup.categories.get(train.getCategoryId()).getShortName();
-        return String.format("%s %s", category, train.getName().isBlank() ? "#" + train.getId() : train.getName()
-                .strip());
+        String name = train.getName();
+        return String.format("%s %s", category, name == null || name.isBlank() ? "#" + train.getId() : name.strip());
     }
 
     private String createTransitLineId(Trainrun train, List<TrainrunSection> sections, String category) {
 
         // check if option is set to use train name; avoid name if it is empty (optional field in NGE)
         String lineId;
-        if (config.isUseTrainNamesAsIds() && !train.getName().isBlank()) {
+        if (config.isUseTrainNamesAsIds() && train.getName() != null && !train.getName().isBlank()) {
             lineId = train.getName();
         } else {
             // create id from category with origin and destination, ignore the train name from nge

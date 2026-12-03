@@ -2,6 +2,7 @@ package ch.sbb.pfi.netzgrafikeditor.converter.io.netzgrafik;
 
 import ch.sbb.pfi.netzgrafikeditor.converter.core.model.NetworkGraphic;
 import ch.sbb.pfi.netzgrafikeditor.converter.test.TestCase;
+import ch.sbb.pfi.netzgrafikeditor.converter.test.TestScenario;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,19 @@ class JsonDeserializerTest {
 
         System.out.println(networkGraphic);
         Assertions.assertNotNull(networkGraphic);
+    }
+
+    @Test
+    void testRead_timeWarnings() throws IOException {
+        NetworkGraphic networkGraphic = deserializer.read(TestScenario.REALISTIC_SCENARIO.getNetworkGraphicFilePath());
+        var section = networkGraphic.getTrainrunSections().stream()
+                .filter(candidate -> candidate.getId() == 579).findFirst().orElseThrow();
+
+        var warning = section.getSourceArrival().getWarning();
+        Assertions.assertNotNull(warning);
+        Assertions.assertEquals("Source Arrival Warning", warning.getTitle());
+        Assertions.assertEquals("Target arrival time cannot be reached", warning.getDescription());
+        Assertions.assertNull(section.getSourceDeparture().getWarning());
     }
 
     @Test

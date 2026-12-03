@@ -17,5 +17,6 @@ public class Time {
     double time;
 
     double consecutiveTime;
+    TimeWarning warning;
 
 }
