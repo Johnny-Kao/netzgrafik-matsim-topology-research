@@ -30,7 +30,9 @@ public class NetworkGraphicSanitizer {
         if (considerTrainruns) {
             fixedTrainruns = new ArrayList<>();
             for (Trainrun trainrun : original.getTrainruns()) {
-                fixedTrainruns.add(trainrun.toBuilder().name(process(trainrun.getName())).build());
+                String name = trainrun.getName();
+                fixedTrainruns.add(name == null || name.isBlank() ? trainrun :
+                        trainrun.toBuilder().name(process(name)).build());
             }
         }
 
