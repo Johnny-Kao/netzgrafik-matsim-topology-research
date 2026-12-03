@@ -3,6 +3,7 @@ package ch.sbb.pfi.netzgrafikeditor.converter.adapter.matsim;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.supply.InfrastructureRepository;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.supply.RouteElement;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.supply.RouteStop;
+import ch.sbb.pfi.netzgrafikeditor.converter.core.supply.RollingStockRepository;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.supply.StopAccess;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.supply.StopFacilityInfo;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.supply.TrackNodeInfo;
@@ -10,8 +11,12 @@ import ch.sbb.pfi.netzgrafikeditor.converter.core.supply.TrackSegmentInfo;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.supply.TransitLineInfo;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.supply.TransitRouteInfo;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.supply.TransportMode;
+import ch.sbb.pfi.netzgrafikeditor.converter.core.supply.VehicleTypeInfo;
+import ch.sbb.pfi.netzgrafikeditor.converter.core.supply.fallback.NoInfrastructureRepository;
+import ch.sbb.pfi.netzgrafikeditor.converter.core.supply.fallback.NoVehicleCircuitsPlanner;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.validation.ValidationStrategy;
 import ch.sbb.pfi.netzgrafikeditor.converter.util.spatial.Coordinate;
+import ch.sbb.pfi.netzgrafikeditor.converter.util.time.ServiceDayTime;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -187,6 +192,73 @@ class InfrastructureBuilderTest {
             assertTrue(links.containsKey(Id.createLinkId("track_link_J-K-south")));
         }
 
+    }
+
+    @Nested
+    class SpeedValidation {
+
+        private final RollingStockRepository rollingStock = category ->
+                new VehicleTypeInfo(category, TransportMode.RAIL, 100, 0, 100, 200 / 3.6, Map.of());
+
+        private MatsimSupplyBuilder supply(ValidationStrategy strategy, InfrastructureRepository infrastructure,
+                                          Duration travelTime, boolean withPass) {
+            var supply = new MatsimSupplyBuilder(infrastructure, rollingStock,
+                    new NoVehicleCircuitsPlanner(rollingStock), strategy);
+            supply.addStopFacility("A", "A", 0, 0);
+            supply.addStopFacility("D", "D", 36300, 0);
+            if (withPass) {
+                supply.addStopFacility("B", "B", 1800, 0);
+            }
+            supply.addTransitLine("line", "IC");
+            supply.addTransitRoute("route", "line", "A", Duration.ZERO, StopAccess.BOARDING_AND_ALIGHTING);
+            if (withPass) {
+                supply.addRoutePass("route", "B");
+            }
+            supply.addRouteStop("route", "D", travelTime, Duration.ZERO, StopAccess.BOARDING_AND_ALIGHTING);
+            supply.addDeparture("route", ServiceDayTime.of(6, 0, 0));
+            supply.addDeparture("route", ServiceDayTime.of(7, 0, 0));
+            return supply;
+        }
+
+        @ParameterizedTest
+        @EnumSource(ValidationStrategy.class)
+        void impossibleTravelTimeFollowsValidationStrategy(ValidationStrategy strategy) {
+            track("A", "D", new TrackSegmentInfo("A-D", nodes.get("A"), nodes.get("D"), 36300));
+            var supply = supply(strategy, repository, Duration.ofMinutes(1), false);
+            if (strategy == ValidationStrategy.FAIL_ON_ISSUES) {
+                var exception = assertThrows(IllegalStateException.class, supply::build);
+                assertTrue(exception.getMessage().contains("1 invalid tracks"), "Report once for both departures");
+            } else {
+                assertDoesNotThrow(supply::build);
+            }
+        }
+
+        @Test
+        void realisticTravelTimePassesStrictValidation() {
+            track("A", "D", new TrackSegmentInfo("A-D", nodes.get("A"), nodes.get("D"), 36300));
+            assertDoesNotThrow(supply(ValidationStrategy.FAIL_ON_ISSUES, repository, Duration.ofMinutes(20),
+                    false)::build);
+        }
+
+        @Test
+        void accumulatesDistancesAcrossPassedStops() {
+            track("A", "B", new TrackSegmentInfo("A-B", nodes.get("A"), nodes.get("B"), 1800));
+            track("B", "D", new TrackSegmentInfo("B-D", nodes.get("B"), nodes.get("D"), 1800));
+            var supply = supply(ValidationStrategy.FAIL_ON_ISSUES, repository, Duration.ofMinutes(1), true);
+            assertThrows(IllegalStateException.class, supply::build);
+        }
+
+        @Test
+        void screenCoordinatesDoNotTriggerSpeedWarnings() {
+            assertDoesNotThrow(supply(ValidationStrategy.FAIL_ON_ISSUES, new NoInfrastructureRepository(),
+                    Duration.ofMinutes(1), false)::build);
+        }
+
+        @Test
+        void zeroTravelTimeDoesNotDivideByZero() {
+            track("A", "D", new TrackSegmentInfo("A-D", nodes.get("A"), nodes.get("D"), 36300));
+            assertDoesNotThrow(supply(ValidationStrategy.FAIL_ON_ISSUES, repository, Duration.ZERO, false)::build);
+        }
     }
 
     @Nested

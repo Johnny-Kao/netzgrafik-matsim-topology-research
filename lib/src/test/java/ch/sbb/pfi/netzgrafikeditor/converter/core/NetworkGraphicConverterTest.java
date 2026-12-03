@@ -1,5 +1,9 @@
 package ch.sbb.pfi.netzgrafikeditor.converter.core;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.model.NetworkGraphic;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.supply.StopAccess;
 import ch.sbb.pfi.netzgrafikeditor.converter.core.supply.SupplyBuilder;
@@ -18,6 +22,7 @@ import org.matsim.api.core.v01.Scenario;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -30,6 +35,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.function.Consumer;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -259,6 +266,79 @@ class NetworkGraphicConverterTest {
         verify(builder).addDeparture("IC_A_D_FORWARD", ServiceDayTime.of(7, 5, 0));
         verify(builder).addDeparture("IC_A_D_FORWARD", ServiceDayTime.of(8, 5, 0));
         verify(builder, times(3)).addDeparture(eq("IC_A_D_FORWARD"), any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(ValidationStrategy.class)
+    void run_reportsSectionTimeWarning(ValidationStrategy strategy, @TempDir Path directory) throws IOException {
+        configureServiceDay(ServiceDayTime.MIN, ServiceDayTime.NOON, ServiceDayBoundary.FULL);
+        when(config.getValidationStrategy()).thenReturn(strategy);
+        when(source.load()).thenReturn(modify(TestCase.SIMPLE, directory, networkGraphic -> {
+            section(networkGraphic, 3).with("sourceArrival").putObject("warning")
+                    .put("title", "Source Arrival Warning").put("description", "Target arrival time cannot be reached");
+            section(networkGraphic, 3).with("targetArrival").putObject("warning")
+                    .put("title", "Target Arrival Warning").put("description", "Target arrival time cannot be reached");
+        }));
+
+        Logger logger = (Logger) LoggerFactory.getLogger(NetworkGraphicConverter.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            if (strategy == ValidationStrategy.FAIL_ON_ISSUES) {
+                IllegalStateException exception = assertThrows(IllegalStateException.class, converter::run);
+                assertTrue(exception.getMessage().contains("section=3"));
+                verify(sink, never()).save(any());
+            } else {
+                assertDoesNotThrow(converter::run);
+                verifyConversionSteps();
+            }
+
+            var warnings = appender.list.stream()
+                    .filter(event -> event.getFormattedMessage().startsWith("NGE time warning:")).toList();
+            assertEquals(1, warnings.size(), "Report the section once, even with two warnings");
+            assertEquals(strategy == ValidationStrategy.SKIP_VALIDATION ? Level.DEBUG : Level.WARN,
+                    warnings.getFirst().getLevel());
+            assertTrue(warnings.getFirst().getFormattedMessage().contains("Target arrival time cannot be reached"));
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
+    void run_reportsTwoWarningsInRealisticScenario() throws IOException {
+        configureServiceDay(ServiceDayTime.of(5, 0, 0), ServiceDayTime.of(25, 0, 0), ServiceDayBoundary.FULL);
+        when(source.load()).thenReturn(new JsonDeserializer().read(TestScenario.REALISTIC_SCENARIO.getNetworkGraphicFilePath()));
+        Logger logger = (Logger) LoggerFactory.getLogger(NetworkGraphicConverter.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            converter.run();
+
+            List<String> warnings = appender.list.stream().map(ILoggingEvent::getFormattedMessage)
+                    .filter(message -> message.startsWith("NGE time warning:")).toList();
+            assertEquals(2, warnings.size());
+            assertTrue(warnings.stream().anyMatch(message -> message.contains("section=579")));
+            assertTrue(warnings.stream().anyMatch(message -> message.contains("section=707")));
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
+    void run_unnamedTrainrunWithoutNameProperty(@TempDir Path directory) throws IOException {
+        configureServiceDay(ServiceDayTime.MIN, ServiceDayTime.NOON, ServiceDayBoundary.FULL);
+        when(config.isUseTrainNamesAsIds()).thenReturn(true);
+        when(config.getValidationStrategy()).thenReturn(ValidationStrategy.REPLACE_WHITESPACE);
+        when(source.load()).thenReturn(modify(TestCase.SIMPLE, directory, networkGraphic ->
+                ((ObjectNode) networkGraphic.get("trainruns").get(0)).remove("name")));
+        converter.run();
+
+        verify(builder).addTransitLine("IC_A_D", "IC");
+        verifyConversionSteps();
     }
 
     @Test
