@@ -142,16 +142,13 @@ public class Example {
         // instantiate custom implementations of the repositories
         RollingStockRepository customRollingStockRepository = new CustomRollingStockRepository();
         InfrastructureRepository customInfrastructureRepository = new CustomInfrastructureRepository();
-        VehicleCircuitsPlanner customVehicleCircuitsPlanner = new CustomVehicleCircuitsPlanner(
-                customRollingStockRepository);
+        // convert to GTFS with its own vehicle circuits planner
+        setupGtfsConverter(customInfrastructureRepository, customRollingStockRepository,
+                new CustomVehicleCircuitsPlanner(customRollingStockRepository), source).run();
 
-        // convert to GTFS
-        setupGtfsConverter(customInfrastructureRepository, customRollingStockRepository, customVehicleCircuitsPlanner,
-                source).run();
-
-        // convert to MATSim
-        setupMatsimConverter(customInfrastructureRepository, customRollingStockRepository, customVehicleCircuitsPlanner,
-                source).run();
+        // convert to MATSim with a fresh vehicle circuits planner
+        setupMatsimConverter(customInfrastructureRepository, customRollingStockRepository,
+                new CustomVehicleCircuitsPlanner(customRollingStockRepository), source).run();
     }
 
     private static NetworkGraphicConverter<Scenario> setupMatsimConverter(

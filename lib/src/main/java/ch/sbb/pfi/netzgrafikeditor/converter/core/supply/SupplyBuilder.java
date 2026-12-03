@@ -4,6 +4,9 @@ import ch.sbb.pfi.netzgrafikeditor.converter.util.time.ServiceDayTime;
 
 import java.time.Duration;
 
+/**
+ * Builds one converted supply; create a new builder for each conversion.
+ */
 public interface SupplyBuilder<T> {
 
     SupplyBuilder<T> addStopFacility(String id, String name, double x, double y);

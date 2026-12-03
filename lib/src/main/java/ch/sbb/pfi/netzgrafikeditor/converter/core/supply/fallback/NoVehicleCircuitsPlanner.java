@@ -32,7 +32,7 @@ public class NoVehicleCircuitsPlanner implements VehicleCircuitsPlanner {
         Map<String, Integer> vehicleCounts = new HashMap<>();
         Map<String, Integer> departureCounts = new HashMap<>();
 
-        return departureInfos.stream().sorted(Comparator.comparing(DepartureInfo::getTime)).map(departureInfo -> {
+        List<VehicleAllocation> allocations = departureInfos.stream().sorted(Comparator.comparing(DepartureInfo::getTime)).map(departureInfo -> {
 
             // get vehicle type based on category (product)
             String category = departureInfo.getTransitRouteInfo().getTransitLineInfo().getCategory();
@@ -50,6 +50,8 @@ public class NoVehicleCircuitsPlanner implements VehicleCircuitsPlanner {
                     String.format("%s_%s", departureInfo.getTransitRouteInfo().getId(), departureCount), departureInfo,
                     new VehicleInfo(String.format("%s_%d", vehicleTypeInfo.getId(), vehicleCount), vehicleTypeInfo));
         }).toList();
+        departureInfos.clear();
+        return allocations;
     }
 
 }

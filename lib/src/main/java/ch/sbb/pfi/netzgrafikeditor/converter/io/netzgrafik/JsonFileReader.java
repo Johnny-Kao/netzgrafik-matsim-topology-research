@@ -7,6 +7,9 @@ import lombok.RequiredArgsConstructor;
 import java.io.IOException;
 import java.nio.file.Path;
 
+/**
+ * Caches the first loaded network graphic. Create a new reader to reload a changed file.
+ */
 @RequiredArgsConstructor
 public class JsonFileReader implements NetworkGraphicSource {
 
