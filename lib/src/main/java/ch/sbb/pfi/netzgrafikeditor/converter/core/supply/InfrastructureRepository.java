@@ -10,6 +10,13 @@ public interface InfrastructureRepository {
     StopFacilityInfo getStopFacility(String stopId, String stopName, double x, double y);
 
     /**
+     * Whether the track lengths represent real-world distances in meters.
+     */
+    default boolean hasGeographicDistances() {
+        return true;
+    }
+
+    /**
      * Gets the track between two consecutive nodes of a transit route, stopped at or passed, as its segments in the
      * order they are travelled.
      * <p>

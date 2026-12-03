@@ -16,6 +16,11 @@ public class NoInfrastructureRepository implements InfrastructureRepository {
     private final Map<String, Coordinate> coordinates = new HashMap<>();
 
     @Override
+    public boolean hasGeographicDistances() {
+        return false;
+    }
+
+    @Override
     public StopFacilityInfo getStopFacility(String stopId, String stopName, double x, double y) {
         Coordinate coordinate = new Coordinate(y, x);
         coordinates.put(stopId, coordinate);

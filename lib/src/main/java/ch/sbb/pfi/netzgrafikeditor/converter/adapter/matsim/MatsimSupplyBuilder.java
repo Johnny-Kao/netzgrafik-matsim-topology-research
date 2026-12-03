@@ -75,6 +75,8 @@ public class MatsimSupplyBuilder extends BaseSupplyBuilder<Scenario> {
         Vehicle vehicle = factory.getOrCreateVehicle(vehicleType, vehicleAllocation.getVehicleInfo().getId());
 
         DepartureInfo departureInfo = vehicleAllocation.getDepartureInfo();
+        infrastructureBuilder.checkVehicleSpeed(departureInfo.getTransitRouteInfo(),
+                vehicleType.getId().toString(), vehicleType.getMaximumVelocity());
         Departure departure = factory.createDeparture(vehicleAllocation.getDepartureId(),
                 departureInfo.getTime().toSecondOfDay());
         departure.setVehicleId(vehicle.getId());

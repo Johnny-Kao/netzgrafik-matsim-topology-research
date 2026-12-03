@@ -25,8 +25,11 @@ import org.matsim.pt.transitSchedule.api.TransitStopFacility;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Builds the stop facilities and the network the transit routes run on.
@@ -50,6 +53,8 @@ class InfrastructureBuilder {
     private final Map<String, AddedNode> addedNodes = new HashMap<>();
     private final Map<String, AddedSegment> addedSegments = new HashMap<>();
     private final List<TrackIssue> trackIssues = new ArrayList<>();
+    private final Map<String, List<SpeedRequirement>> routeSpeedRequirements = new HashMap<>();
+    private final Set<RouteVehicleType> checkedVehicleTypes = new HashSet<>();
 
     /**
      * Lists what a segment has other than the segment with its id that was added first: other nodes, another length or
@@ -110,6 +115,11 @@ class InfrastructureBuilder {
         routeStops.add(transitRouteStop);
         routeLinks.add(stopFacility[0].getLinkId());
 
+        // A route stop's travel time is measured from the previous stop, including any passed nodes.
+        RouteStop previousStop = firstRouteStop;
+        double distanceSinceStop = 0;
+        List<SpeedRequirement> requirements = new ArrayList<>();
+
         // loop over route elements, set first stop as last element and start with second element
         for (int i = 1; i < routeElements.size(); i++) {
             boolean lastStop = i == routeElements.size() - 1;
@@ -146,8 +156,23 @@ class InfrastructureBuilder {
             });
 
             // connect stop facilities on network and add stop link
-            routeLinks.addAll(connect(transitRouteInfo, lastElement, currentElement));
+            distanceSinceStop += connect(transitRouteInfo, lastElement, currentElement, routeLinks);
             routeLinks.add(stopFacility[0].getLinkId());
+
+            if (currentElement instanceof RouteStop routeStop) {
+                long seconds = routeStop.getTravelTime().toSeconds();
+                if (infrastructureRepository.hasGeographicDistances() && seconds > 0 &&
+                        Double.isFinite(distanceSinceStop) && distanceSinceStop > 0) {
+                    requirements.add(new SpeedRequirement(previousStop.getStopFacilityInfo(),
+                            routeStop.getStopFacilityInfo(), distanceSinceStop, seconds));
+                }
+                previousStop = routeStop;
+                distanceSinceStop = 0;
+            }
+        }
+
+        if (!requirements.isEmpty()) {
+            routeSpeedRequirements.put(transitRouteInfo.getId(), requirements);
         }
 
         return factory.createTransitRoute(transitLine, transitRouteInfo.getId(),
@@ -155,7 +180,30 @@ class InfrastructureBuilder {
     }
 
     /**
-     * Reports the tracks of the infrastructure repository that do not form a continuous path between their stops: as
+     * Compare the required average speed with the maximum speed of the vehicle actually allocated to the route.
+     * A custom circuits planner may allocate a different vehicle type than the category's default.
+     */
+    void checkVehicleSpeed(TransitRouteInfo route, String vehicleTypeId, double maxVelocity) {
+        List<SpeedRequirement> requirements = routeSpeedRequirements.get(route.getId());
+        if (requirements == null || !Double.isFinite(maxVelocity) || maxVelocity <= 0 ||
+                !checkedVehicleTypes.add(new RouteVehicleType(route.getId(), vehicleTypeId))) {
+            return;
+        }
+
+        for (SpeedRequirement requirement : requirements) {
+            double requiredVelocity = requirement.distance() / requirement.seconds();
+            if (requiredVelocity > maxVelocity) {
+                reportIssue(TrackIssueType.IMPLAUSIBLE_SPEED, route, requirement.from(), requirement.to(),
+                        String.format(Locale.ROOT,
+                                "%.1f m in %d s requires %.1f km/h, above vehicle type %s maximum %.1f km/h",
+                                requirement.distance(), requirement.seconds(), requiredVelocity * 3.6,
+                                vehicleTypeId, maxVelocity * 3.6));
+            }
+        }
+    }
+
+    /**
+     * Reports tracks that are disconnected, inconsistent or require implausible speeds: as
      * debug messages when skipping validation, failing the conversion when failing on issues, and as warnings
      * otherwise. A track cannot be repaired, so the repairing strategies warn as well; the network is built as the
      * repository gave it.
@@ -178,18 +226,20 @@ class InfrastructureBuilder {
     }
 
     // connects transit route stops on network, calls infrastructure repository for track information
-    private List<Id<Link>> connect(TransitRouteInfo transitRouteInfo, RouteElement from, RouteElement to) {
+    private double connect(TransitRouteInfo transitRouteInfo, RouteElement from, RouteElement to, List<Id<Link>> routeLinks) {
         StopFacilityInfo fromStop = from.getStopFacilityInfo();
         StopFacilityInfo toStop = to.getStopFacilityInfo();
         List<TrackSegmentInfo> segments = infrastructureRepository.getTrack(fromStop, toStop, transitRouteInfo);
         checkTrack(transitRouteInfo, fromStop, toStop, segments);
 
-        List<Id<Link>> linkIds = new ArrayList<>();
+        double distance = 0;
         for (TrackSegmentInfo segment : segments) {
-            linkIds.add(getOrCreateSegmentLink(transitRouteInfo, fromStop, toStop, segment));
+            routeLinks.add(getOrCreateSegmentLink(transitRouteInfo, fromStop, toStop, segment));
+            // Use the length of the segment that is actually in the network (the first definition wins).
+            distance += addedSegments.get(segment.getSegmentId()).segment().getLength();
         }
 
-        return linkIds;
+        return distance;
     }
 
     private void checkTrack(TransitRouteInfo transitRouteInfo, StopFacilityInfo fromStop, StopFacilityInfo toStop, List<TrackSegmentInfo> segments) {
@@ -298,7 +348,17 @@ class InfrastructureBuilder {
         /**
          * A node id stands at another coordinate than it did before.
          */
-        NODE_CONFLICT
+        NODE_CONFLICT,
+        /**
+         * The required average speed between consecutive stops exceeds the allocated vehicle's maximum speed.
+         */
+        IMPLAUSIBLE_SPEED
+    }
+
+    private record SpeedRequirement(StopFacilityInfo from, StopFacilityInfo to, double distance, long seconds) {
+    }
+
+    private record RouteVehicleType(String routeId, String vehicleTypeId) {
     }
 
     private record TrackIssue(TrackIssueType type, String routeId, String fromStopId, String toStopId, String detail) {
