@@ -116,6 +116,8 @@ class CommandLineConverterIT {
         VALIDATION_REPLACE_WHITESPACE(new String[]{"-v", "REPLACE_WHITESPACE"}, true, ""),
         VALIDATION_REMOVE_SPECIAL_CHARACTERS(new String[]{"-v", "REMOVE_SPECIAL_CHARACTERS"}, true, ""),
         TRAIN_NAMES(new String[]{"-t"}, true, ""),
+        TRAIN_NAMES_REPLACE_WHITESPACE(new String[]{"-t", "-v", "REPLACE_WHITESPACE"}, true, ""),
+        TRAIN_NAMES_REMOVE_SPECIAL_CHARACTERS(new String[]{"-t", "-v", "REMOVE_SPECIAL_CHARACTERS"}, true, ""),
         SERVICE_DAY_START(new String[]{"-s", "03:30"}, true, ""),
         SERVICE_DAY_END(new String[]{"-e", "24:15"}, true, ""),
         SERVICE_DAY_BOUNDARY_CLIP(new String[]{"-b", "CLIP"}, true, ""),

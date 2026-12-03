@@ -18,6 +18,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Arrays;
+import java.util.zip.ZipFile;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -72,6 +74,22 @@ class GtfsScheduleWriterTest {
         @Test
         void save_empty() throws IOException {
             writer.save(SCHEDULE_EMPTY);
+            ensureFiles(false);
+        }
+
+        @Test
+        void save_replacesOldRows() throws IOException {
+            writer.save(SCHEDULE);
+            writer.save(SCHEDULE_EMPTY);
+
+            assertEquals(1, Files.readAllLines(outputDir.resolve("stops.txt")).size());
+        }
+
+        @Test
+        void save_removesOmittedOptionalFiles() throws IOException {
+            writer.save(SCHEDULE);
+            writer.save(SCHEDULE_EMPTY);
+
             ensureFiles(false);
         }
 
@@ -133,6 +151,18 @@ class GtfsScheduleWriterTest {
         void save_empty() throws IOException {
             writer.save(SCHEDULE_EMPTY);
             ensureZip();
+        }
+
+        @Test
+        void save_replacesOldArchive() throws IOException {
+            writer.save(SCHEDULE);
+            writer.save(SCHEDULE_EMPTY);
+
+            try (ZipFile archive = new ZipFile(outputDir.resolve(GtfsScheduleWriter.GTFS_ZIP).toFile())) {
+                long required = Arrays.stream(GtfsScheduleWriter.GtfsFile.values())
+                        .filter(file -> !file.isOptional()).count();
+                assertEquals(required, archive.size());
+            }
         }
 
         private void ensureZip() {
