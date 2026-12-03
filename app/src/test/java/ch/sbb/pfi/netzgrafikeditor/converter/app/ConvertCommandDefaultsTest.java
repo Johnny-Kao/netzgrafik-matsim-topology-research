@@ -10,7 +10,17 @@ class ConvertCommandDefaultsTest {
 
     @Test
     void serviceDayDefaultsMatchLibrary() {
-        var spec = new CommandLine(new ConvertCommand(null, null)).getCommandSpec();
+        var command = new ConvertCommand(null, null);
+        var factory = new CommandLine.IFactory() {
+            @Override
+            public <K> K create(Class<K> type) throws Exception {
+                if (type == ConvertCommand.ManifestVersionProvider.class) {
+                    return type.cast(command.new ManifestVersionProvider());
+                }
+                return CommandLine.defaultFactory().create(type);
+            }
+        };
+        var spec = new CommandLine(command, factory).getCommandSpec();
         var defaults = NetworkGraphicConverterConfig.builder().build();
         var converter = new ServiceDayTimeConverter();
 
